@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Install a specific gem release from a signed repository catalog."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def fetch(url, destination, limit):
+    protocol = urlsplit(url).scheme
+    if protocol not in ("https", "file"):
+        raise ValueError("repository URLs must use https or file")
+    subprocess.run(
+        ["curl", "--fail", "--silent", "--show-error", "--location",
+         "--proto", "=" + protocol, "--proto-redir", "=https",
+         "--max-filesize", str(limit), "--output", str(destination), "--", url],
+        check=True,
+    )
+
+
+def retrieve(args):
+    with tempfile.TemporaryDirectory(prefix="gem-remote-") as directory:
+        workspace = Path(directory)
+        index = workspace / "index.json"
+        signature = workspace / "index.sig"
+        base = args.repository.rstrip("/")
+        fetch(base + "/index.json", index, 1024 * 1024)
+        fetch(base + "/index.sig", signature, 1024)
+        subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey",
+             str(args.key.resolve()), "-rawin", "-in", str(index),
+             "-sigfile", str(signature)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+        catalog = json.loads(index.read_bytes())
+        if catalog["format"] != "quartz-gem-remote-1":
+            raise ValueError("unsupported gem repository format")
+        matches = [
+            item for item in catalog["releases"]
+            if (item["id"], item["version"], item["arch"])
+            == (args.id, args.version, platform.machine())
+        ]
+        if len(matches) != 1:
+            raise ValueError("catalog must contain exactly one matching release")
+        release = matches[0]
+        digest = release["sha256"]
+        size = release["size"]
+        if not re.fullmatch(r"[a-f0-9]{64}", digest) or type(size) is not int or size <= 0:
+            raise ValueError("invalid release checksum or size")
+
+        bundle = workspace / "download.gem"
+        fetch(release["url"], bundle, size)
+        with bundle.open("rb") as stream:
+            actual_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if size != bundle.stat().st_size or digest != actual_digest:
+            raise ValueError("download does not match the signed catalog")
+
+        metadata = subprocess.check_output([args.gem, "inspect", bundle], text=True)
+        fields = metadata.splitlines()
+        if fields[1:3] != [f"id: {args.id}", f"version: {args.version}"]:
+            raise ValueError("bundle identity does not match the signed catalog")
+        if args.download is None:
+            subprocess.run([args.gem, "install", bundle], check=True)
+            return
+        # Publish only verified bytes, and leave any existing output intact.
+        with tempfile.NamedTemporaryFile(dir=args.download.parent) as output:
+            with bundle.open("rb") as stream:
+                shutil.copyfileobj(stream, output)
+            output.flush()
+            os.link(output.name, args.download)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--gem", default="gem")
+    parser.add_argument("--download", type=Path, metavar="FILE.gem",
+                        help="save the verified bundle for offline image assembly")
+    parser.add_argument("id")
+    parser.add_argument("version")
+    try:
+        retrieve(parser.parse_args())
+    except (KeyError, OSError, ValueError, TypeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"gem-remote: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
