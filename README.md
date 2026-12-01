@@ -90,6 +90,12 @@ checksum of the test Console bundle.
 
 ## Remote installation preview
 
+With the official public key configured, run `gem install console` to
+install from vein or `gem install ./Console.gem` to install locally.
+`gem remove console` removes the installed bundle and updates the
+registry. Use the full app ID if a short name is ambiguous. If more than
+one version matches, give the version explicitly.
+
 `gem-remote` installs an exact version for the running architecture:
 
 ```sh
@@ -118,5 +124,11 @@ and private tool dependencies. It uses the development host's glibc.
 The test builds a freestanding C executable; hosted C builds still need
 the target's libc headers and startup objects. Source association, key
 rotation, and automatic updates are future work.
+
+The official vein catalog serves the x86-64 preview as
+`org.quartz.gcc` version `14.2.0`. Install it with `gem install gcc`
+and remove it with `gem remove gcc`. The release includes the exact
+Debian source package references listed in
+[`gcc-preview-sources.tsv`](examples/gcc-preview-sources.tsv).
 
 [quartz project index](https://github.com/quartz-os-org/quartz)

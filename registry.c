@@ -126,7 +126,7 @@ static size_t find_installed(const struct locations *paths, const char *id, char
         if (!path)
             continue;
         if (readable_bundle(path) && gem_read_bundle(path, &manifest) == 0 &&
-            !strcmp(manifest.id, id)) {
+            !strcmp(strchr(id, '.') ? manifest.id : strrchr(manifest.id, '.') + 1, id)) {
             if (count++ == 0) {
                 *match = path;
                 continue;
@@ -283,6 +283,27 @@ int gem_install(const char *path)
         release(&paths);
     }
     free(source);
+    return result;
+}
+
+int gem_remove(const char *id)
+{
+    struct locations paths = {0};
+    if (locations(&paths) < 0)
+        return -1;
+
+    char *installed;
+    size_t count = find_installed(&paths, id, &installed);
+    int result = -1;
+    if (count != 1) {
+        fprintf(stderr, "gem: expected one installed bundle for %s\n", id);
+    } else if (unlink(installed) < 0) {
+        result = failure(installed);
+    } else {
+        result = reconcile(&paths);
+    }
+    free(installed);
+    release(&paths);
     return result;
 }
 

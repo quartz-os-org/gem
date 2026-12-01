@@ -423,7 +423,8 @@ static void usage(FILE *stream)
     fputs("usage: gem pack DIRECTORY OUTPUT.gem\n"
           "       gem build PROJECT OUTPUT.gem -- INSTALL-COMMAND [ARG ...]\n"
           "       gem inspect FILE.gem\n"
-          "       gem install FILE.gem\n"
+          "       gem install FILE.gem | APPLICATION [VERSION]\n"
+          "       gem remove APPLICATION\n"
           "       gem open FILE.gem\n"
           "       gem launch-id APPLICATION-ID\n"
           "       gem rescan | watch\n", stream);
@@ -441,8 +442,18 @@ int main(int argc, char **argv)
         return build(argv[2], argv[3], argv + 5) < 0;
     if (argc == 3 && !strcmp(argv[1], "inspect"))
         return inspect(argv[2]) < 0;
-    if (argc == 3 && !strcmp(argv[1], "install"))
-        return gem_install(argv[2]) < 0;
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "install")) {
+        const char *target = argv[2];
+        const char *extension = strrchr(target, '.');
+        if (argc == 3 && (strchr(target, '/') || access(target, F_OK) == 0 ||
+                          (extension && !strcmp(extension, ".gem"))))
+            return gem_install(target) < 0;
+        execlp("gem-remote", "gem-remote", "--gem", argv[0], "--",
+               target, argc == 4 ? argv[3] : NULL, (char *)NULL);
+        return report("gem-remote") < 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "remove"))
+        return gem_remove(argv[2]) < 0;
     if (argc == 3 && !strcmp(argv[1], "open"))
         return gem_open_app(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "launch-id"))

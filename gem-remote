@@ -45,13 +45,16 @@ def retrieve(args):
         catalog = json.loads(index.read_bytes())
         if catalog["format"] != "quartz-gem-remote-1":
             raise ValueError("unsupported gem repository format")
-        matches = [
+        releases = [
             item for item in catalog["releases"]
-            if (item["id"], item["version"], item["arch"])
-            == (args.id, args.version, platform.machine())
+            if item["arch"] == platform.machine()
+            and (args.version is None or item["version"] == args.version)
         ]
+        matches = [item for item in releases if item["id"] == args.id]
+        if not matches and "." not in args.id:
+            matches = [item for item in releases if item["id"].rsplit(".", 1)[-1] == args.id]
         if len(matches) != 1:
-            raise ValueError("catalog must contain exactly one matching release")
+            raise ValueError(f"expected one release for {args.id}; specify its full ID and version")
         release = matches[0]
         digest = release["sha256"]
         size = release["size"]
@@ -67,7 +70,7 @@ def retrieve(args):
 
         metadata = subprocess.check_output([args.gem, "inspect", bundle], text=True)
         fields = metadata.splitlines()
-        if fields[1:3] != [f"id: {args.id}", f"version: {args.version}"]:
+        if fields[1:3] != [f"id: {release['id']}", f"version: {release['version']}"]:
             raise ValueError("bundle identity does not match the signed catalog")
         if args.download is None:
             subprocess.run([args.gem, "install", bundle], check=True)
@@ -82,13 +85,18 @@ def retrieve(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--key", type=Path, required=True)
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    user_key = config / "quartz/vein-public.pem"
+    default_key = user_key if user_key.is_file() else Path("/etc/quartz/vein-public.pem")
+    parser.add_argument("--repository", default=os.environ.get(
+        "QUARTZ_GEM_REPOSITORY", "https://nightash.net/quartz/gems"))
+    parser.add_argument("--key", type=Path, default=os.environ.get(
+        "QUARTZ_GEM_KEY", default_key))
     parser.add_argument("--gem", default="gem")
     parser.add_argument("--download", type=Path, metavar="FILE.gem",
                         help="save the verified bundle for offline image assembly")
     parser.add_argument("id")
-    parser.add_argument("version")
+    parser.add_argument("version", nargs="?")
     try:
         retrieve(parser.parse_args())
     except (KeyError, OSError, ValueError, TypeError, subprocess.CalledProcessError) as error:
